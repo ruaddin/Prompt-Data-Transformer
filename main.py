@@ -8,6 +8,7 @@ Called from index.html via PyScript event bindings.
 import re
 import json
 import io
+import csv as _csv
 import pandas as pd
 from js import document, URL, Blob, console, Object
 from pyodide.ffi import create_proxy, to_js
@@ -486,7 +487,7 @@ def export_csv(_event=None) -> None:
         _set_status("No columns selected for export.", error=True)
         return
 
-    csv_text = _df[cols].to_csv(index=False)
+    csv_text = _df[cols].to_csv(index=False, quoting=_csv.QUOTE_ALL, lineterminator="\r\n")
     out_filename = f"{_filename}_processed.csv"
 
     # Create a Blob URL and trigger download via a temporary <a> element
