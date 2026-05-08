@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Prompt Data Transformer</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="https://pyscript.net/releases/2024.11.1/core.js"></script>
+  <style>
+    /* ── Reset & base ─────────────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      background: #f4f5f7;
+      color: #1a1a2e;
+      min-height: 100vh;
+    }
+
+    /* ── Loading overlay ──────────────────────────────────────────────────── */
+    #loading-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: #f4f5f7;
+      z-index: 999;
+      font-size: 16px;
+      color: #555;
+    }
+    #loading-overlay.hidden { display: none; }
+
+    .spinner {
+      width: 40px; height: 40px;
+      border: 4px solid #ddd;
+      border-top-color: #4a6fa5;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── App shell ────────────────────────────────────────────────────────── */
+    #app { display: none; max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
+    #app.visible { display: block; }
+
+    header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 20px;
+    }
+    header h1 { font-size: 22px; font-weight: 700; }
+    header a  { font-size: 13px; color: #4a6fa5; text-decoration: none; }
+    header a:hover { text-decoration: underline; }
+
+    /* ── Cards ────────────────────────────────────────────────────────────── */
+    .card {
+      background: #fff;
+      border: 1px solid #e2e5ea;
+      border-radius: 8px;
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    .card h2 { font-size: 14px; font-weight: 600; margin-bottom: 12px; color: #333; }
+
+    /* ── Drop zone ────────────────────────────────────────────────────────── */
+    #drop-zone {
+      border: 2px dashed #b0b8c9;
+      border-radius: 6px;
+      padding: 32px;
+      text-align: center;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      color: #666;
+    }
+    #drop-zone:hover, #drop-zone.drag-over {
+      background: #eef3ff;
+      border-color: #4a6fa5;
+      color: #4a6fa5;
+    }
+    #drop-zone label { cursor: pointer; color: #4a6fa5; text-decoration: underline; }
+
+    .checkbox-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 10px;
+      cursor: pointer;
+      color: #555;
+    }
+
+    /* ── Status bar ───────────────────────────────────────────────────────── */
+    #status {
+      margin-top: 10px;
+      font-size: 13px;
+      min-height: 18px;
+    }
+    .status-ok    { color: #2e7d32; }
+    .status-error { color: #c62828; font-weight: 500; }
+
+    /* ── Two-column layout ────────────────────────────────────────────────── */
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 640px) { .two-col { grid-template-columns: 1fr; } }
+
+    /* ── Column list ──────────────────────────────────────────────────────── */
+    .btn-row { display: flex; gap: 8px; margin-bottom: 10px; }
+
+    #column-list { max-height: 320px; overflow-y: auto; }
+
+    .col-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 4px;
+      border-radius: 4px;
+    }
+    .col-row:hover { background: #f7f8fa; }
+    .col-row label { flex: 1; cursor: pointer; font-size: 13px; }
+    .col-meta { font-size: 11px; color: #999; white-space: nowrap; }
+
+    /* ── Export order list ────────────────────────────────────────────────── */
+    #export-order-list { max-height: 320px; overflow-y: auto; }
+
+    .order-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      margin-bottom: 4px;
+      background: #f7f8fa;
+      border: 1px solid #e2e5ea;
+      border-radius: 4px;
+      cursor: grab;
+      font-size: 13px;
+      user-select: none;
+    }
+    .order-item:hover { background: #eef3ff; border-color: #b0c4e0; }
+    .order-item.dragging { opacity: 0.4; }
+    .order-item.drag-over-top    { border-top: 2px solid #4a6fa5; }
+    .order-item.drag-over-bottom { border-bottom: 2px solid #4a6fa5; }
+
+    /* ── Transformations ──────────────────────────────────────────────────── */
+    details { border-top: 1px solid #eee; padding: 10px 0 4px; }
+    details:first-of-type { border-top: none; }
+
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 13px;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 0;
+    }
+    summary::before {
+      content: "▶";
+      font-size: 10px;
+      color: #999;
+      transition: transform 0.15s;
+    }
+    details[open] summary::before { transform: rotate(90deg); }
+
+    .transform-body {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 0 6px 16px;
+    }
+    .transform-body label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: #444;
+    }
+
+    fieldset {
+      border: 1px solid #e2e5ea;
+      border-radius: 6px;
+      padding: 12px 14px;
+    }
+    legend {
+      font-size: 12px;
+      font-weight: 600;
+      color: #555;
+      padding: 0 6px;
+    }
+    fieldset label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: #444;
+      margin-bottom: 8px;
+    }
+
+    /* ── Response grid ────────────────────────────────────────────────────── */
+    .resp-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px 12px;
+      margin-bottom: 10px;
+    }
+    .resp-header { font-size: 11px; font-weight: 600; color: #999; text-transform: uppercase; }
+
+    /* ── Preview table ────────────────────────────────────────────────────── */
+    #preview-table-wrap { overflow-x: auto; }
+
+    .preview-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    .preview-table th {
+      background: #f0f2f5;
+      padding: 6px 10px;
+      text-align: left;
+      font-weight: 600;
+      border-bottom: 2px solid #dde1e8;
+      white-space: nowrap;
+    }
+    .preview-table td {
+      padding: 5px 10px;
+      border-bottom: 1px solid #eee;
+      max-width: 260px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .preview-table tr:hover td { background: #f9fafc; }
+
+    /* ── Regex preview block ──────────────────────────────────────────────── */
+    .preview-block {
+      font-family: monospace;
+      font-size: 12px;
+      background: #f7f8fa;
+      border: 1px solid #e2e5ea;
+      border-radius: 4px;
+      padding: 8px 10px;
+      white-space: pre-wrap;
+      min-height: 40px;
+      color: #444;
+    }
+    .preview-error { border-color: #e57373; color: #c62828; background: #fff5f5; }
+    .preview-ok    { border-color: #a5d6a7; }
+
+    /* ── Inputs & selects ─────────────────────────────────────────────────── */
+    input[type="text"],
+    input[type="number"],
+    select {
+      border: 1px solid #ccd1db;
+      border-radius: 4px;
+      padding: 5px 8px;
+      font-size: 13px;
+      background: #fff;
+      color: #1a1a2e;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    input[type="text"]:focus,
+    input[type="number"]:focus,
+    select:focus { border-color: #4a6fa5; }
+    input[type="text"] { flex: 1; }
+    select { flex: 1; }
+
+    /* ── Buttons ──────────────────────────────────────────────────────────── */
+    button {
+      padding: 6px 14px;
+      border: 1px solid #ccd1db;
+      border-radius: 4px;
+      background: #fff;
+      font-size: 13px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      color: #333;
+      white-space: nowrap;
+    }
+    button:hover:not(:disabled) { background: #eef3ff; border-color: #4a6fa5; color: #4a6fa5; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* ── Export bar ───────────────────────────────────────────────────────── */
+    .export-bar {
+      display: flex;
+      justify-content: flex-end;
+      padding: 8px 0 0;
+    }
+    #export-btn {
+      padding: 10px 28px;
+      font-size: 15px;
+      font-weight: 600;
+      background: #4a6fa5;
+      color: #fff;
+      border-color: #3a5a8f;
+    }
+    #export-btn:hover:not(:disabled) {
+      background: #3a5a8f;
+      color: #fff;
+      border-color: #2e4b7a;
+    }
+
+    .muted { color: #aaa; font-weight: 400; font-size: 12px; }
+  </style>
+</head>
+<body>
+
+  <!-- Loading overlay shown until PyScript is ready -->
+  <div id="loading-overlay">
+    <div class="spinner"></div>
+    <p>Loading Python runtime&hellip;</p>
+  </div>
+
+  <div id="app">
+    <header>
+      <h1>Prompt Data Transformer</h1>
+      <a href="https://github.com/ruaddin/Prompt-Data-Transformer" target="_blank" rel="noopener">GitHub ↗</a>
+    </header>
+
+    <!-- ── 1. Drop Zone ─────────────────────────────────────────────────── -->
+    <section class="card">
+      <div id="drop-zone" role="button" tabindex="0"
+           aria-label="Drop CSV file here or click to browse">
+        <p>Drop a <strong>.csv</strong> file here, or
+          <label for="file-input" style="cursor:pointer;color:#4a6fa5;text-decoration:underline">
+            click to browse
+          </label>
+        </p>
+        <input type="file" id="file-input" accept=".csv" hidden>
+      </div>
+      <label class="checkbox-label">
+        <input type="checkbox" id="skip-first-row">
+        Skip first row &nbsp;<span class="muted">(header is on row 1, e.g. Lionbridge exports)</span>
+      </label>
+      <p id="status" class="status-ok"></p>
+    </section>
+
+    <!-- ── 2 & 3 & 4. Column list + Export order ────────────────────────── -->
+    <div class="two-col">
+      <section class="card">
+        <h2>Columns</h2>
+        <div class="btn-row">
+          <button id="select-all-btn">Select All</button>
+          <button id="deselect-all-btn">Deselect All</button>
+        </div>
+        <div id="column-list"></div>
+      </section>
+
+      <section class="card">
+        <h2>Export Order &nbsp;<span class="muted">drag to reorder</span></h2>
+        <div id="export-order-list"></div>
+      </section>
+    </div>
+
+    <!-- ── 5, 6, 7. Transformations ─────────────────────────────────────── -->
+    <section class="card">
+      <h2>Transformations</h2>
+
+      <!-- 5. Pretty Print -->
+      <details open>
+        <summary>Pretty Print</summary>
+        <div class="transform-body">
+          <label>
+            Column
+            <select id="pp-col-select"></select>
+          </label>
+          <label>
+            <input type="checkbox" id="pp-inplace" checked>
+            In-place &nbsp;<span class="muted">(uncheck to create a new <em>col_prettyprint</em> column)</span>
+          </label>
+          <div><button id="pp-apply-btn">Apply</button></div>
+        </div>
+      </details>
+
+      <!-- 6. Regex Extractor -->
+      <details>
+        <summary>Regex Extractor → New Column</summary>
+        <div class="transform-body">
+          <label>
+            Source column
+            <select id="regex-source-col"></select>
+          </label>
+          <label>
+            Pattern
+            <input type="text" id="regex-pattern" placeholder='e.g. "([^"]+)"'>
+          </label>
+          <label>
+            Capture group
+            <input type="number" id="regex-group" value="1" min="0" style="width:64px">
+          </label>
+          <label>
+            New column name
+            <input type="text" id="regex-new-col" placeholder="extracted_col">
+          </label>
+          <pre id="regex-preview" class="preview-block"
+               aria-label="Live match preview"></pre>
+          <div><button id="regex-apply-btn">Add Column</button></div>
+        </div>
+      </details>
+
+      <!-- 7. Response Combiner -->
+      <details>
+        <summary>Response Combiner</summary>
+        <div class="transform-body">
+
+          <!-- 7a. Split Prompt -->
+          <fieldset>
+            <legend>Split Prompt / Prompt History</legend>
+            <label>
+              Source column
+              <select id="split-col-select"></select>
+            </label>
+            <div><button id="split-apply-btn">Split</button></div>
+          </fieldset>
+
+          <!-- 7b. Combine Responses -->
+          <fieldset>
+            <legend>Combine Responses → <code>responses</code> JSON column</legend>
+            <div class="resp-grid">
+              <span class="resp-header">Column</span>
+              <span class="resp-header">Model label</span>
+
+              <select id="resp-col-1"></select>
+              <input type="text" id="resp-label-1" placeholder="response1">
+
+              <select id="resp-col-2"></select>
+              <input type="text" id="resp-label-2" placeholder="response2">
+
+              <select id="resp-col-3"></select>
+              <input type="text" id="resp-label-3" placeholder="response3">
+
+              <select id="resp-col-4"></select>
+              <input type="text" id="resp-label-4" placeholder="response4">
+            </div>
+            <button id="combine-apply-btn">Combine → responses</button>
+          </fieldset>
+        </div>
+      </details>
+    </section>
+
+    <!-- ── Preview table ─────────────────────────────────────────────────── -->
+    <section class="card">
+      <h2>Preview &nbsp;<span class="muted">first 5 rows · selected columns</span></h2>
+      <div id="preview-table-wrap">
+        <p class="muted">Load a CSV to see a preview.</p>
+      </div>
+    </section>
+
+    <!-- ── Export ────────────────────────────────────────────────────────── -->
+    <div class="export-bar">
+      <button id="export-btn" disabled>Export CSV ↓</button>
+    </div>
+  </div><!-- #app -->
+
+  <!-- ── PyScript: run main.py then wire JS ↔ Python ─────────────────────── -->
+  <script type="py" src="main.py" config='{"packages": ["pandas"]}'></script>
+  <script type="py">
+# After main.py runs, expose every callable to JS via window globals.
+# index.html calls these as window.py_*().
+from js import window, document
+
+window.py_load_csv      = load_csv_proxy
+window.py_select_all    = select_all_proxy
+window.py_deselect_all  = deselect_all_proxy
+window.py_pretty_print  = apply_pretty_print_proxy
+window.py_preview_regex = preview_regex_proxy
+window.py_regex_extract = apply_regex_proxy
+window.py_split_prompt  = apply_split_proxy
+window.py_combine_resp  = apply_combine_proxy
+window.py_sync_order    = sync_order_proxy
+window.py_export_csv    = export_csv_proxy
+
+# Remove loading overlay, reveal app
+document.getElementById("loading-overlay").classList.add("hidden")
+document.getElementById("app").style.display = "block"
+  </script>
+
+  <script>
+    "use strict";
+
+    // ── Drop zone ─────────────────────────────────────────────────────────
+    const dropZone  = document.getElementById("drop-zone");
+    const fileInput = document.getElementById("file-input");
+    const skipCb    = document.getElementById("skip-first-row");
+
+    dropZone.addEventListener("click", () => fileInput.click());
+    dropZone.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " ") fileInput.click();
+    });
+
+    dropZone.addEventListener("dragover", e => {
+      e.preventDefault();
+      dropZone.classList.add("drag-over");
+    });
+    dropZone.addEventListener("dragleave", e => {
+      if (!dropZone.contains(e.relatedTarget)) dropZone.classList.remove("drag-over");
+    });
+    dropZone.addEventListener("drop", e => {
+      e.preventDefault();
+      dropZone.classList.remove("drag-over");
+      const file = e.dataTransfer.files[0];
+      if (file) readFile(file);
+    });
+
+    fileInput.addEventListener("change", () => {
+      if (fileInput.files[0]) readFile(fileInput.files[0]);
+    });
+
+    // Re-parse when skip-first-row toggles (only if a file is already loaded)
+    skipCb.addEventListener("change", () => {
+      if (fileInput.files[0]) readFile(fileInput.files[0]);
+    });
+
+    function readFile(file) {
+      const status = document.getElementById("status");
+      if (!file.name.toLowerCase().endsWith(".csv")) {
+        status.textContent = "Error: please drop a .csv file.";
+        status.className = "status-error";
+        return;
+      }
+      status.textContent = `Reading ${file.name}…`;
+      status.className = "status-ok";
+      const reader = new FileReader();
+      reader.onload = e => window.py_load_csv(e.target.result, file.name, skipCb.checked);
+      reader.onerror = () => {
+        status.textContent = "Error reading file.";
+        status.className = "status-error";
+      };
+      reader.readAsText(file);
+    }
+
+    // ── Column buttons ────────────────────────────────────────────────────
+    document.getElementById("select-all-btn")
+      .addEventListener("click", () => window.py_select_all());
+    document.getElementById("deselect-all-btn")
+      .addEventListener("click", () => window.py_deselect_all());
+
+    // ── Export order drag-and-drop (event delegation on container) ────────
+    const orderList = document.getElementById("export-order-list");
+    let dragSrc = null;
+
+    orderList.addEventListener("dragstart", e => {
+      dragSrc = e.target.closest(".order-item");
+      if (!dragSrc) return;
+      e.dataTransfer.effectAllowed = "move";
+      setTimeout(() => dragSrc.classList.add("dragging"), 0);
+    });
+
+    orderList.addEventListener("dragover", e => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      const target = e.target.closest(".order-item");
+      if (!target || target === dragSrc) return;
+      const rect   = target.getBoundingClientRect();
+      const isTop  = e.clientY < rect.top + rect.height / 2;
+      orderList.insertBefore(dragSrc, isTop ? target : target.nextSibling);
+    });
+
+    orderList.addEventListener("dragend", () => {
+      if (dragSrc) dragSrc.classList.remove("dragging");
+      dragSrc = null;
+      // Collect new order and sync back to Python
+      const cols = [...orderList.querySelectorAll(".order-item")].map(el => el.dataset.col);
+      window.py_sync_order(cols);
+    });
+
+    // ── Pretty Print ──────────────────────────────────────────────────────
+    document.getElementById("pp-apply-btn")
+      .addEventListener("click", () => window.py_pretty_print());
+
+    // ── Regex extractor ───────────────────────────────────────────────────
+    ["regex-pattern", "regex-source-col", "regex-group"].forEach(id => {
+      document.getElementById(id)
+        .addEventListener(id === "regex-source-col" ? "change" : "input",
+          () => window.py_preview_regex());
+    });
+
+    document.getElementById("regex-apply-btn")
+      .addEventListener("click", () => window.py_regex_extract());
+
+    // ── Response combiner ─────────────────────────────────────────────────
+    document.getElementById("split-apply-btn")
+      .addEventListener("click", () => window.py_split_prompt());
+
+    document.getElementById("combine-apply-btn")
+      .addEventListener("click", () => window.py_combine_resp());
+
+    // ── Export ────────────────────────────────────────────────────────────
+    document.getElementById("export-btn")
+      .addEventListener("click", () => window.py_export_csv());
+  </script>
+
+</body>
+</html>
